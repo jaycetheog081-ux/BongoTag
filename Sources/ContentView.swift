@@ -351,19 +351,30 @@ struct ContentView: View {
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(.white.opacity(0.85))
                     .multilineTextAlignment(.center)
+                if let ghost = GhostCatalog.encounter(for: joinCode) {
+                    Text("Rumor: \(ghost.name) is said to haunt \(ghost.area)...")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color(red: 1.0, green: 0.80, blue: 0.88))
+                        .multilineTextAlignment(.center)
+                } else {
+                    Text("You can enter any 4–8 character code, even if nobody is hosting yet. The room stays open while it searches for a host.")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .multilineTextAlignment(.center)
+                }
                 Button {
                     startMultiplayer(isHost: false, code: joinCode)
                 } label: {
-                    Label(multiplayer.connectedCount > 0 ? "ENTER ROOM (\(multiplayer.connectedCount) connected)" : "WAITING FOR HOST…",
+                    Label(multiplayer.connectedCount > 0 ? "ENTER ROOM (\(multiplayer.connectedCount) connected)" : "ENTER ROOM ANYWAY",
                           systemImage: "door.left.hand.open")
                         .font(.system(size: 16, weight: .black, design: .rounded))
                         .foregroundStyle(.black)
                         .frame(maxWidth: 360)
                         .padding(.vertical, 14)
-                        .background(Color(red: 1.0, green: 0.86, blue: 0.22).opacity(multiplayer.connectedCount > 0 ? 1 : 0.45), in: Capsule())
+                        .background(Color(red: 1.0, green: 0.86, blue: 0.22), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .disabled(multiplayer.connectedCount == 0)
+                .disabled(MultiplayerManager.sanitize(joinCode).count < 4)
             }
             .padding(18)
             .frame(maxWidth: 480)

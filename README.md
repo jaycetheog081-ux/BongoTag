@@ -37,3 +37,13 @@ xcodebuild -project BongoTag.xcodeproj -scheme BongoTag -sdk iphoneos \
 Package `build/Build/Products/Release-iphoneos/BongoTag.app` as
 `Payload/BongoTag.app` and zip it to an `.ipa`, then sign with your own
 certificate/profile before installing.
+
+
+## Ghost rooms
+
+Two special room codes also work without a host. Enter them in **Join Room** and tap **Enter Room Anyway**:
+
+- `PBBV` — Neon Ruins, central ruin ring. A tall shadow gorilla with glowing eyes stalks you when you are not looking and flickers away when stared at.
+- `DAISY09` — Mossy Grove, west treeline. A pale flower-crowned ghost drifts between the trees and vanishes when approached or watched.
+
+These are original fan-made ghost encounters, not assets from any other game.
