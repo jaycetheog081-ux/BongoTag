@@ -323,7 +323,7 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
             for _ in 0..<420 {
                 let light = rng.float(0.55, 1.35)
                 let alpha = rng.float(0.10, 0.28)
-                UIColor(red: min(1, r * light), green: min(1, g * light), blue: min(1, b * light), alpha: CGFloat(alpha)).setStroke()
+                UIColor(red: min(1, r * CGFloat(light)), green: min(1, g * CGFloat(light)), blue: min(1, b * CGFloat(light)), alpha: CGFloat(alpha)).setStroke()
                 let x = CGFloat(rng.float(0, 128))
                 let y = CGFloat(rng.float(0, 128))
                 let len = CGFloat(rng.float(5, 14))
@@ -1291,7 +1291,8 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
     private func updateMultiplayerGame(dt: Float, time: TimeInterval) {
         consumePackets(time: time)
         let lerp = min(1.0, dt * 12.0)
-        for (_, rp) in remotePlayers {
+        for key in Array(remotePlayers.keys) {
+            guard var rp = remotePlayers[key] else { continue }
             rp.pos.x += (rp.targetPos.x - rp.pos.x) * lerp
             rp.pos.y += (rp.targetPos.y - rp.pos.y) * lerp
             rp.pos.z += (rp.targetPos.z - rp.pos.z) * lerp
@@ -1304,6 +1305,7 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
             let moving = vDistXZ(rp.pos, rp.targetPos) > 0.15
             animateGorilla(rp.rig, moving: moving, time: time, phase: 0.7)
             rp.rig.itMarker.isHidden = !rp.isIt
+            remotePlayers[key] = rp
         }
 
         // Local tag against remote players
@@ -1493,7 +1495,7 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
             let runSpeed: Float = 6.6
             let targetVX = wish.x * runSpeed
             let targetVZ = wish.z * runSpeed
-            let accel = grounded ? 14.0 : 5.0
+            let accel: Float = grounded ? 14.0 : 5.0
             let blend = min(1.0, dt * accel)
             vx += (targetVX - vx) * blend
             vz += (targetVZ - vz) * blend
