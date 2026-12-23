@@ -41,5 +41,12 @@
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Bongo Tag uses local Wi-Fi/Bluetooth to host and join multiplayer rooms with room codes.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_bongotag._tcp</string>
+		<string>_bongotag._udp</string>
+	</array>
 </dict>
 </plist>
