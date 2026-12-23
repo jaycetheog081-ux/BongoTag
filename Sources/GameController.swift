@@ -336,7 +336,7 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
             }
             for _ in 0..<90 {
                 let dark = rng.float(0.45, 0.85)
-                UIColor(red: r * dark, green: g * dark, blue: b * dark, alpha: 0.18).setStroke()
+                UIColor(red: r * CGFloat(dark), green: g * CGFloat(dark), blue: b * CGFloat(dark), alpha: 0.18).setStroke()
                 let x = CGFloat(rng.float(0, 128))
                 let y = CGFloat(rng.float(0, 128))
                 let len = CGFloat(rng.float(4, 10))
