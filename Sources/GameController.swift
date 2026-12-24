@@ -12,6 +12,9 @@ struct GameHUD: Equatable {
     var gripping = false
     var grounded = true
     var gameOver = false
+    var banned = false
+    var banTimeLeft = 0
+    var banBy = ""
 }
 
 struct MapDefinition: Identifiable {
@@ -129,6 +132,13 @@ enum MapCatalog {
 enum GhostKind {
     case pbbv
     case daisy09
+    case run
+    case happymonkey
+    case questionbot
+    case seven77
+    case one
+    case bird
+    case unreal
 }
 
 struct GhostEncounter {
@@ -140,20 +150,50 @@ struct GhostEncounter {
     let kind: GhostKind
 }
 
+/// Ghost mechanics follow the community ghost index:
+/// PBBV walks a bridge between two platforms, bans players and hijacks speakers;
+/// Daisy09 sings "Daisy Bell" and behaves like PBBV; RUN chases players with
+/// "Run Rabids"; happymonkey watches and hums Daisy09's tune; QUESTIONBOT answers
+/// yes/no and scans for threats; 777 becomes "Alternate"; 1 judges real/fake;
+/// Bird chirps; UNREAL flickers on the rim.
 enum GhostCatalog {
     static let encounters: [GhostEncounter] = [
-        GhostEncounter(
-            code: "PBBV", name: "PBBV", mapID: "neon",
-            area: "the central ruin ring of Neon Ruins",
-            hint: "You feel watched. PBBV flickers between the glowing ruins.",
-            kind: .pbbv
-        ),
-        GhostEncounter(
-            code: "DAISY09", name: "Daisy09", mapID: "grove",
-            area: "the west treeline of Mossy Grove",
-            hint: "A soft hum drifts from the trees. Daisy09 is here.",
-            kind: .daisy09
-        )
+        GhostEncounter(code: "PBBV", name: "PBBV", mapID: "neon",
+                       area: "the neon bridge above the ruins",
+                       hint: "PBBV walks the bridge between the two towers. Do not let him touch you — he bans players and hijacks the speakers.",
+                       kind: .pbbv),
+        GhostEncounter(code: "DAISY09", name: "Daisy09", mapID: "grove",
+                       area: "the west treeline of Mossy Grove",
+                       hint: "Daisy09 drifts through the trees singing Daisy Bell. Get caught in her song and she can kick you from the room.",
+                       kind: .daisy09),
+        GhostEncounter(code: "RUN", name: "RUN", mapID: "canyon",
+                       area: "the Sunset Canyon floor",
+                       hint: "RUN plays Run Rabids while chasing you. Outrun him — if he catches you, he bans you.",
+                       kind: .run),
+        GhostEncounter(code: "HAPPYMONKEY", name: "happymonkey", mapID: "frost",
+                       area: "the frozen ridge of Frost Peak",
+                       hint: "happymonkey watches from the ridge and softly hums Daisy09's tune. He vanishes when approached.",
+                       kind: .happymonkey),
+        GhostEncounter(code: "QUESTIONBOT", name: "QUESTIONBOT", mapID: "sky",
+                       area: "the floating Sky Islands",
+                       hint: "QUESTIONBOT answers yes/no: JUMP for YES, hold GRIP for NO, and listens for incoming ghosts.",
+                       kind: .questionbot),
+        GhostEncounter(code: "777", name: "777", mapID: "neon",
+                       area: "the Neon Ruins",
+                       hint: "777 moves around the ruins and temporarily changes its name to Alternate.",
+                       kind: .seven77),
+        GhostEncounter(code: "1", name: "1", mapID: "frost",
+                       area: "the Frost Peak ice shelves",
+                       hint: "1 appears to determine whether ghosts are real or fake. Related to QUESTIONBOT.",
+                       kind: .one),
+        GhostEncounter(code: "BIRD", name: "Bird", mapID: "grove",
+                       area: "the Mossy Grove canopy",
+                       hint: "Bird perches in the treetops and chirps. It faded out in 2022, so it only flickers into view.",
+                       kind: .bird),
+        GhostEncounter(code: "UNREAL", name: "UNREAL", mapID: "canyon",
+                       area: "the Sunset Canyon rim",
+                       hint: "UNREAL flickers at the edge of sight. No clear pattern or effect.",
+                       kind: .unreal)
     ]
 
     static func encounter(for raw: String) -> GhostEncounter? {
@@ -312,6 +352,14 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
     private var ghostReappear: TimeInterval = 0
     private var ghostStareTime: Float = 0
     private var ghostMessageCooldown: TimeInterval = 0
+    private var ghostTeleportTimer: TimeInterval = 0
+    private var ghostAltName = false
+    private var ghostFlickerTime: Float = 0
+    private var banTimer: Float = 0
+    private var banSource = ""
+    private var wasBanned = false
+    private var questionCooldown: TimeInterval = 0
+    private var activeGhostAudio = ""
 
     // Movement feel
     private var coyoteTimer: Float = 0
@@ -902,6 +950,14 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
         addPlatform(center: SCNVector3(0, 7.4, 0), size: SCNVector3(0.6, 1.0, 0.6), color: palette[4], shape: .slab)
         addPlatform(center: SCNVector3(0, 0.2, 6.8), size: SCNVector3(3.0, 0.4, 1.4), color: palette[3], shape: .slab)
         addPlatform(center: SCNVector3(0, 0.4, 6.1), size: SCNVector3(2.8, 0.8, 1.2), color: palette[4], shape: .slab)
+
+        if map.id == "neon" {
+            // PBBV's bridge between two platforms (lore: walks a bridge between two platforms)
+            let bz = -half * 0.43
+            addPlatform(center: SCNVector3(-11, 1.5, bz), size: SCNVector3(4.0, 3.0, 4.0), color: palette[1], shape: .slab)
+            addPlatform(center: SCNVector3(11, 1.5, bz), size: SCNVector3(4.0, 3.0, 4.0), color: palette[1], shape: .slab)
+            addPlatform(center: SCNVector3(0, 2.85, bz), size: SCNVector3(18.5, 0.3, 2.2), color: palette[0], shape: .slab)
+        }
 
         // Spiral steps up the central tower
         for i in 0..<7 {
@@ -1947,6 +2003,11 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
         cameraBob = 0
         currentFOV = 96
         ghostMessageCooldown = 0
+        banTimer = 0
+        banSource = ""
+        wasBanned = false
+        ghostTeleportTimer = 0
+        ghostAltName = false
         lock.unlock()
 
         let starts = botSpawns()
@@ -1989,6 +2050,8 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
         lock.lock()
         running = false
         lock.unlock()
+        activeGhostAudio = ""
+        SoundSynth.shared.stop()
     }
 
     private func clearRemotePlayers() {
@@ -2020,12 +2083,16 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
     // MARK: - Ghost encounters
 
     private func clearGhost() {
+        SoundSynth.shared.stop()
+        activeGhostAudio = ""
         activeGhost = nil
         ghostRig = nil
         ghostVisible = false
         ghostWaypoints = []
         ghostIndex = 0
         ghostStareTime = 0
+        ghostTeleportTimer = 0
+        ghostAltName = false
         for child in ghostRoot.childNodes { child.removeFromParentNode() }
     }
 
@@ -2044,15 +2111,14 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
         ghostRig = rig
         ghostRoot.addChildNode(rig.root)
         let half = arenaHalf
+        let bz = -half * 0.43
         let pts: [SCNVector3]
         switch encounter.kind {
         case .pbbv:
             pts = [
-                SCNVector3(-half * 0.24, 0, -half * 0.22),
-                SCNVector3(half * 0.25, 0, -half * 0.20),
-                SCNVector3(-half * 0.28, 0, 0),
-                SCNVector3(half * 0.28, 0, 0),
-                SCNVector3(0, 0, -half * 0.31)
+                SCNVector3(-10.2, 3.05, bz), SCNVector3(-5, 3.05, bz), SCNVector3(0, 3.05, bz),
+                SCNVector3(5, 3.05, bz), SCNVector3(10.2, 3.05, bz),
+                SCNVector3(5, 3.05, bz), SCNVector3(0, 3.05, bz), SCNVector3(-5, 3.05, bz)
             ]
         case .daisy09:
             pts = [
@@ -2060,6 +2126,38 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
                 SCNVector3(-half * 0.68, 0, 0),
                 SCNVector3(-half * 0.62, 0, half * 0.26),
                 SCNVector3(-half * 0.52, 0, half * 0.40)
+            ]
+        case .run:
+            pts = [
+                SCNVector3(-half * 0.3, 0, -half * 0.2), SCNVector3(half * 0.3, 0, -half * 0.15),
+                SCNVector3(half * 0.25, 0, half * 0.3), SCNVector3(-half * 0.2, 0, half * 0.25)
+            ]
+        case .happymonkey:
+            pts = [
+                SCNVector3(-half * 0.55, 0, -half * 0.45), SCNVector3(half * 0.55, 0, -half * 0.42),
+                SCNVector3(half * 0.6, 0, half * 0.35), SCNVector3(-half * 0.58, 0, half * 0.32)
+            ]
+        case .questionbot:
+            pts = [SCNVector3(half * 0.20, 0.0, -half * 0.18)]
+        case .seven77:
+            pts = [
+                SCNVector3(-half * 0.35, 0, -half * 0.3), SCNVector3(half * 0.35, 0, -half * 0.3),
+                SCNVector3(half * 0.35, 0, half * 0.3), SCNVector3(-half * 0.35, 0, half * 0.3)
+            ]
+        case .one:
+            pts = [
+                SCNVector3(-half * 0.5, 0, half * 0.1), SCNVector3(half * 0.5, 0, -half * 0.1),
+                SCNVector3(-half * 0.3, 0, -half * 0.55)
+            ]
+        case .bird:
+            pts = [
+                SCNVector3(-half * 0.72, 5.5, -half * 0.3), SCNVector3(-half * 0.78, 6.2, 0),
+                SCNVector3(-half * 0.70, 5.6, half * 0.3), SCNVector3(half * 0.7, 6.0, -half * 0.2)
+            ]
+        case .unreal:
+            pts = [
+                SCNVector3(-half * 0.75, 0, -half * 0.6), SCNVector3(half * 0.75, 0, half * 0.6),
+                SCNVector3(-half * 0.7, 0, half * 0.5), SCNVector3(half * 0.7, 0, -half * 0.5)
             ]
         }
         ghostWaypoints = pts
@@ -2069,74 +2167,123 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
         ghostVisible = true
         ghostReappear = 0
         ghostStareTime = 0
+        ghostTeleportTimer = 0
+        ghostAltName = false
         rig.root.isHidden = false
-        rig.root.position = SCNVector3(ghostPos.x, 0.12, ghostPos.z)
+        rig.root.position = SCNVector3(ghostPos.x, ghostPos.y + 0.12, ghostPos.z)
     }
 
     private func makeGhostRig(kind: GhostKind) -> GorillaRig {
-        let base = kind == .pbbv
-            ? UIColor(red: 0.035, green: 0.035, blue: 0.05, alpha: 1)
-            : UIColor(red: 0.76, green: 0.94, blue: 0.86, alpha: 1)
+        let base: UIColor
+        let alphaVal: CGFloat
+        let glow: UIColor
+        var scale = SCNVector3(1.0, 1.0, 1.0)
+        var eyeColor = UIColor.white
+        switch kind {
+        case .pbbv:
+            base = UIColor(red: 0.95, green: 0.47, blue: 0.44, alpha: 1)
+            alphaVal = 0.76
+            glow = UIColor(red: 0.22, green: 0.04, blue: 0.05, alpha: 1)
+            scale = SCNVector3(1.22, 1.28, 1.22)
+            eyeColor = .white
+        case .daisy09:
+            base = UIColor(red: 1.0, green: 0.64, blue: 0.80, alpha: 1)
+            alphaVal = 0.64
+            glow = UIColor(red: 0.28, green: 0.10, blue: 0.20, alpha: 1)
+            eyeColor = UIColor(red: 1.0, green: 0.92, blue: 0.96, alpha: 1)
+        case .run:
+            base = UIColor(red: 0.045, green: 0.045, blue: 0.055, alpha: 1)
+            alphaVal = 0.82
+            glow = UIColor(red: 0.32, green: 0.02, blue: 0.02, alpha: 1)
+            scale = SCNVector3(1.16, 1.22, 1.16)
+            eyeColor = UIColor(red: 1.0, green: 0.12, blue: 0.10, alpha: 1)
+        case .happymonkey:
+            base = UIColor(red: 0.34, green: 0.60, blue: 1.0, alpha: 1)
+            alphaVal = 0.68
+            glow = UIColor(red: 0.08, green: 0.16, blue: 0.34, alpha: 1)
+            scale = SCNVector3(1.10, 1.14, 1.10)
+            eyeColor = UIColor(red: 0.86, green: 0.94, blue: 1.0, alpha: 1)
+        case .questionbot:
+            base = UIColor(red: 0.24, green: 0.52, blue: 1.0, alpha: 1)
+            alphaVal = 0.72
+            glow = UIColor(red: 0.06, green: 0.18, blue: 0.40, alpha: 1)
+            eyeColor = UIColor(red: 0.55, green: 0.98, blue: 1.0, alpha: 1)
+        case .seven77:
+            base = UIColor(red: 0.55, green: 0.06, blue: 0.07, alpha: 1)
+            alphaVal = 0.78
+            glow = UIColor(red: 0.28, green: 0.02, blue: 0.02, alpha: 1)
+            scale = SCNVector3(1.08, 1.12, 1.08)
+            eyeColor = UIColor(red: 1.0, green: 0.85, blue: 0.85, alpha: 1)
+        case .one:
+            base = UIColor(white: 0.95, alpha: 1)
+            alphaVal = 0.72
+            glow = UIColor(red: 0.34, green: 0.34, blue: 0.38, alpha: 1)
+            eyeColor = .white
+        case .bird:
+            base = UIColor(red: 0.32, green: 0.62, blue: 1.0, alpha: 1)
+            alphaVal = 0.55
+            glow = UIColor(red: 0.06, green: 0.12, blue: 0.28, alpha: 1)
+            scale = SCNVector3(0.74, 0.74, 0.74)
+            eyeColor = UIColor(red: 1.0, green: 0.90, blue: 0.35, alpha: 1)
+        case .unreal:
+            base = UIColor(red: 0.86, green: 0.13, blue: 0.15, alpha: 1)
+            alphaVal = 0.74
+            glow = UIColor(red: 0.32, green: 0.02, blue: 0.02, alpha: 1)
+            scale = SCNVector3(1.12, 1.16, 1.12)
+            eyeColor = UIColor(red: 1.0, green: 0.24, blue: 0.20, alpha: 1)
+        }
+
         let rig = makeGorillaRig(color: base)
-        let alphaVal: CGFloat = kind == .pbbv ? 0.78 : 0.62
-        let glowColor: UIColor = kind == .pbbv
-            ? UIColor(red: 0.10, green: 0.02, blue: 0.16, alpha: 1)
-            : UIColor(red: 0.34, green: 0.58, blue: 0.44, alpha: 1)
         rig.root.enumerateChildNodes { node, _ in
             guard let geo = node.geometry else { return }
             geo.materials = geo.materials.map { old in
                 let m = old.copy() as? SCNMaterial ?? old
                 m.transparency = alphaVal
-                m.emission.contents = glowColor
-                m.writesToDepthBuffer = true
+                m.emission.contents = glow
                 return m
             }
         }
         rig.itMarker.isHidden = true
-        rig.root.scale = kind == .pbbv ? SCNVector3(1.32, 1.40, 1.32) : SCNVector3(0.98, 1.02, 0.98)
-        // Oversized glowing eyes on the head's local coordinates
-        let eyeColor: UIColor = kind == .pbbv ? .white : UIColor(red: 0.84, green: 1.0, blue: 0.88, alpha: 1)
+        rig.root.scale = scale
         let eyeMat = material(eyeColor, roughness: 0.1, emissive: eyeColor)
         for side in [-1.0, 1.0] as [Float] {
-            let eye = SCNNode(geometry: SCNSphere(radius: kind == .pbbv ? 0.125 : 0.105))
+            let eye = SCNNode(geometry: SCNSphere(radius: kind == .pbbv || kind == .run ? 0.13 : 0.108))
             eye.geometry?.materials = [eyeMat]
             eye.position = SCNVector3(0.13 * side, 0.065, -0.335)
             eye.scale = SCNVector3(1.0, 0.92, 0.55)
             rig.head.addChildNode(eye)
         }
-        if kind == .daisy09 {
-            // Flower crown and pale hair strands
+
+        switch kind {
+        case .daisy09:
             for i in 0..<9 {
                 let a = Float(i) / 9.0 * Float.pi * 2
                 let petalCol = [UIColor(white: 0.98, alpha: 1), UIColor(red: 1.0, green: 0.72, blue: 0.82, alpha: 1), UIColor(red: 1.0, green: 0.88, blue: 0.42, alpha: 1)][i % 3]
-                let petal = SCNSphere(radius: 0.072)
-                petal.materials = [material(petalCol, roughness: 0.7, emissive: petalCol)]
-                let pn = SCNNode(geometry: petal)
-                pn.position = SCNVector3(cosf(a) * 0.25, 0.25 + sinf(a) * 0.04, sinf(a) * 0.25)
-                pn.scale = SCNVector3(1.0, 0.55, 1.0)
-                rig.head.addChildNode(pn)
-                let center = SCNSphere(radius: 0.035)
-                center.materials = [material(UIColor(red: 1.0, green: 0.9, blue: 0.35, alpha: 1), emissive: UIColor(red: 0.8, green: 0.65, blue: 0.1, alpha: 1))]
-                let cn = SCNNode(geometry: center)
-                cn.position = SCNVector3(cosf(a) * 0.25, 0.27, sinf(a) * 0.25)
-                rig.head.addChildNode(cn)
+                let petal = SCNNode(geometry: SCNSphere(radius: 0.072))
+                petal.geometry?.materials = [material(petalCol, roughness: 0.7, emissive: petalCol)]
+                petal.position = SCNVector3(cosf(a) * 0.25, 0.25 + sinf(a) * 0.04, sinf(a) * 0.25)
+                petal.scale = SCNVector3(1.0, 0.55, 1.0)
+                rig.head.addChildNode(petal)
+                let center = SCNNode(geometry: SCNSphere(radius: 0.035))
+                center.geometry?.materials = [material(UIColor(red: 1.0, green: 0.9, blue: 0.35, alpha: 1), emissive: UIColor(red: 0.8, green: 0.65, blue: 0.1, alpha: 1))]
+                center.position = SCNVector3(cosf(a) * 0.25, 0.27, sinf(a) * 0.25)
+                rig.head.addChildNode(center)
             }
             for i in 0..<5 {
                 let ang = Float(i - 2) * 0.28
                 let strand = SCNCapsule(capRadius: 0.035, height: 0.48)
-                strand.materials = [material(base, roughness: 0.9, emissive: glowColor)]
+                strand.materials = [material(base, roughness: 0.9, emissive: glow)]
                 let sn = SCNNode(geometry: strand)
                 sn.position = SCNVector3(sinf(ang) * 0.28, -0.16, 0.16 + cosf(ang) * 0.08)
                 sn.eulerAngles = SCNVector3(-0.18, 0, ang * 0.5)
                 rig.head.addChildNode(sn)
             }
-        } else {
-            // PBBV: dark aura shards orbiting the body
+        case .pbbv, .run, .seven77, .unreal:
             for i in 0..<6 {
                 let a = Float(i) / 6.0 * Float.pi * 2
                 let shard = SCNCone(topRadius: 0.005, bottomRadius: 0.09, height: 0.55)
                 shard.radialSegmentCount = 4
-                let dark = material(UIColor(red: 0.02, green: 0.02, blue: 0.04, alpha: 1), roughness: 0.4, emissive: UIColor(red: 0.22, green: 0.04, blue: 0.32, alpha: 1))
+                let dark = material(UIColor(red: 0.02, green: 0.02, blue: 0.04, alpha: 1), roughness: 0.4, emissive: glow)
                 dark.transparency = 0.55
                 shard.materials = [dark]
                 let sn = SCNNode(geometry: shard)
@@ -2144,279 +2291,382 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
                 sn.eulerAngles = SCNVector3(sinf(a), a, cosf(a) * 0.5)
                 rig.root.addChildNode(sn)
             }
+        case .questionbot:
+            let halo = SCNTorus(ringRadius: 0.28, pipeRadius: 0.035)
+            halo.materials = [material(eyeColor, roughness: 0.2, emissive: eyeColor)]
+            let hn = SCNNode(geometry: halo)
+            hn.position = SCNVector3(0, 2.22, 0)
+            hn.eulerAngles = SCNVector3(0.15, 0, 0)
+            hn.runAction(SCNAction.repeatForever(SCNAction.rotateBy(x: 0, y: CGFloat.pi * 2, z: 0, duration: 2.5)))
+            rig.root.addChildNode(hn)
+        case .bird:
+            for side in [-1.0, 1.0] as [Float] {
+                let wing = SCNNode(geometry: SCNSphere(radius: 0.34))
+                let wm = material(base, roughness: 0.85, emissive: glow)
+                wm.transparency = 0.62
+                wing.geometry?.materials = [wm]
+                wing.position = SCNVector3(0.62 * side, 1.15, 0.12)
+                wing.scale = SCNVector3(1.5, 0.25, 0.9)
+                wing.eulerAngles = SCNVector3(0, 0, 0.35 * side)
+                rig.root.addChildNode(wing)
+            }
+        case .happymonkey, .one:
+            break
         }
         return rig
     }
 
     private func resetGhostForRound() {
+        SoundSynth.shared.stop()
+        activeGhostAudio = ""
         guard let ghost = activeGhost, let rig = ghostRig else { return }
         ghostIndex = 0
         if !ghostWaypoints.isEmpty {
             ghostPos = ghostWaypoints[0]
             ghostTarget = ghostWaypoints[0]
-            rig.root.position = SCNVector3(ghostPos.x, 0.12, ghostPos.z)
+            rig.root.position = SCNVector3(ghostPos.x, ghostPos.y + 0.12, ghostPos.z)
         }
         ghostVisible = true
         ghostReappear = 0
         ghostStareTime = 0
+        ghostTeleportTimer = 0
+        ghostAltName = false
         rig.root.isHidden = false
         rig.root.opacity = 1
     }
 
-    private func updateGhost(dt: Float, time: TimeInterval, lookDir: SCNVector3) {
-        guard let ghost = activeGhost, let rig = ghostRig else { return }
-        let playerFeet = SCNVector3(playerPos.x, playerPos.y - eyeHeight, playerPos.z)
-        let eyePos = playerPos
-
-        if !ghostVisible {
-            ghostReappear -= Double(dt)
-            if ghostReappear <= 0 {
-                // pick next waypoint around the area
-                ghostIndex = (ghostIndex + 1) % max(1, ghostWaypoints.count)
-                if !ghostWaypoints.isEmpty { ghostPos = ghostWaypoints[ghostIndex]; ghostTarget = ghostWaypoints[ghostIndex] }
-                ghostVisible = true
-                ghostStareTime = 0
-                rig.root.isHidden = false
-                rig.root.opacity = 1
-                rig.root.position = SCNVector3(ghostPos.x, 0.1, ghostPos.z)
-                if ghostMessageCooldown <= 0 {
-                    message = ghost.kind == .pbbv ? "PBBV is back among the ruins..." : "Daisy09 appears between the trees..."
-                    ghostMessageCooldown = 4.0
-                }
+    private func setGhostSound(_ key: String?, volume: Float) {
+        if let key {
+            if activeGhostAudio != key {
+                activeGhostAudio = key
+                SoundSynth.shared.play(key, volume: volume)
             }
-            return
+        } else if !activeGhostAudio.isEmpty {
+            activeGhostAudio = ""
+            SoundSynth.shared.stop()
         }
+    }
 
-        // Move toward waypoint (PBBV also stalks closer when unobserved)
-        let speed: Float = ghost.kind == .pbbv ? 2.3 : 1.7
+    private func banPlayer(by ghostName: String) {
+        guard banTimer <= 0 else { return }
+        banTimer = 2.6
+        banSource = ghostName
+        let spawnZ = arenaHalf - 4.5
+        playerPos = SCNVector3(0, eyeHeight, spawnZ)
+        vx = 0; vy = 0; vz = 0
+        grounded = true
+        message = "\(ghostName) banned you from the room!"
+        activeGhostAudio = "ban"
+        SoundSynth.shared.play("ban", volume: 0.8, force: true)
+        publishHUD(force: true, gripping: false)
+    }
+
+    private func moveGhostTowardTarget(dt: Float, speed: Float) -> SCNVector3 {
         var delta = vSub(ghostTarget, ghostPos)
         var dist = vLenXZ(delta)
-        if dist < 0.4 {
+        if dist < 0.35 {
             ghostIndex = (ghostIndex + 1) % max(1, ghostWaypoints.count)
             if !ghostWaypoints.isEmpty { ghostTarget = ghostWaypoints[ghostIndex] }
             delta = vSub(ghostTarget, ghostPos)
             dist = vLenXZ(delta)
         }
-        var dir = dist > 0.01 ? SCNVector3(delta.x / dist, 0, delta.z / dist) : SCNVector3Zero
+        let dir = dist > 0.01 ? SCNVector3(delta.x / dist, 0, delta.z / dist) : SCNVector3Zero
+        ghostPos.x += dir.x * speed * dt
+        ghostPos.z += dir.z * speed * dt
+        ghostPos.y += (ghostTarget.y - ghostPos.y) * min(1.0, dt * 3.0)
+        let limit = arenaHalf - 1.2
+        ghostPos.x = max(-limit, min(limit, ghostPos.x))
+        ghostPos.z = max(-limit, min(limit, ghostPos.z))
+        return dir
+    }
 
-        // Detection: staring or getting close makes it vanish
-        let toGhost = vSub(SCNVector3(ghostPos.x, 0.9, ghostPos.z), eyePos)
+    private func hideGhost(seconds: Double, message text: String) {
+        ghostVisible = false
+        ghostReappear = seconds
+        ghostStareTime = 0
+        ghostRig?.root.isHidden = true
+        setGhostSound(nil, volume: 0)
+        if ghostMessageCooldown <= 0 {
+            message = text
+            ghostMessageCooldown = 4.0
+        }
+    }
+
+    private func showGhostAtNextWaypoint() {
+        guard let ghost = activeGhost, let rig = ghostRig else { return }
+        if !ghostWaypoints.isEmpty {
+            ghostIndex = (ghostIndex + 1) % ghostWaypoints.count
+            ghostPos = ghostWaypoints[ghostIndex]
+            ghostTarget = ghostWaypoints[ghostIndex]
+        }
+        ghostVisible = true
+        ghostStareTime = 0
+        rig.root.isHidden = false
+        rig.root.opacity = 1
+        rig.root.position = SCNVector3(ghostPos.x, ghostPos.y + 0.12, ghostPos.z)
+        if ghostMessageCooldown <= 0 {
+            switch ghost.kind {
+            case .pbbv: message = "PBBV is crossing the neon bridge..."
+            case .daisy09: message = "Daisy09 is singing Daisy Bell somewhere in the trees..."
+            case .run: message = "RUN is moving somewhere in the canyon..."
+            case .happymonkey: message = "happymonkey appears on the ridge, humming softly..."
+            case .questionbot: message = "QUESTIONBOT hovers nearby. Jump = YES, GRIP = NO."
+            case .seven77: message = "777 flickers into view..."
+            case .one: message = "1 appears to judge what is real..."
+            case .bird: message = "A bird chirps from the canopy..."
+            case .unreal: message = "UNREAL flickers at the edge of the canyon..."
+            }
+            ghostMessageCooldown = 4.0
+        }
+    }
+
+    private func renderGhost(_ ghost: GhostEncounter, _ rig: GorillaRig, time: TimeInterval, direction: SCNVector3, bobAmp: Float, facePlayer: Bool = false) {
+        let bob = 0.14 + sinf(Float(time) * 2.2) * bobAmp
+        rig.root.position = SCNVector3(ghostPos.x, ghostPos.y + bob, ghostPos.z)
+        var face = direction
+        if facePlayer {
+            face = vSub(SCNVector3(playerPos.x, ghostPos.y + 0.9, playerPos.z), ghostPos)
+        }
+        let fn = vLenXZ(face)
+        if fn > 0.01 {
+            rig.root.eulerAngles = SCNVector3(0, atan2f(-face.x / fn, -face.z / fn), 0)
+        }
+        var opacity: Float
+        if ghost.kind == .unreal {
+            opacity = sinf(Float(time) * 17.0) > 0 ? 0.32 : 0.92
+        } else if ghost.kind == .bird {
+            opacity = 0.58 + 0.20 * sinf(Float(time) * 4.0)
+        } else {
+            opacity = 0.86 + 0.12 * sinf(Float(time) * (ghost.kind == .pbbv || ghost.kind == .run ? 7.5 : 3.0))
+        }
+        rig.root.opacity = CGFloat(opacity)
+        rig.root.isHidden = false
+        animateGorilla(rig, moving: true, time: time * 0.8, phase: ghost.kind == .pbbv ? 1.3 : 3.1)
+    }
+
+    private func updateGhost(dt: Float, time: TimeInterval, lookDir: SCNVector3, jumpPressed: Bool, gripHeld: Bool) {
+        guard let ghost = activeGhost, let rig = ghostRig else { return }
+        let playerFeet = SCNVector3(playerPos.x, playerPos.y - eyeHeight, playerPos.z)
+        let eyePos = playerPos
+        let ghostCenter = SCNVector3(ghostPos.x, ghostPos.y + 0.9, ghostPos.z)
+        let toGhost = vSub(ghostCenter, eyePos)
         let distance = sqrtf(toGhost.x * toGhost.x + toGhost.y * toGhost.y + toGhost.z * toGhost.z)
+        let dxz = vDistXZ(playerFeet, ghostPos)
+        let heightDiff = abs(playerFeet.y - ghostPos.y)
+
         var facing: Float = 0
         if distance > 0.01 {
             facing = (toGhost.x * lookDir.x + toGhost.y * lookDir.y + toGhost.z * lookDir.z) / distance
         }
-        let staredAt = facing > (ghost.kind == .pbbv ? 0.86 : 0.80) && distance < 16
-        let tooClose = vDistXZ(playerFeet, ghostPos) < (ghost.kind == .pbbv ? 3.0 : 3.6)
-        if staredAt || tooClose {
-            ghostStareTime += dt
-        } else {
-            ghostStareTime = max(0, ghostStareTime - dt * 0.7)
-        }
+        let staredAt = facing > (ghost.kind == .pbbv || ghost.kind == .run ? 0.90 : 0.82) && distance < 16
+        let tooClose = dxz < (ghost.kind == .run ? 2.8 : 2.5) && heightDiff < 2.2
 
-        // PBBV moves toward the player when not being looked at; Daisy drifts and flickers.
-        if ghost.kind == .pbbv && !staredAt && distance < 12 && distance > 2.0 {
-            let towardPlayer = vSub(playerFeet, ghostPos)
-            let n = vLenXZ(towardPlayer)
-            if n > 0.05 {
-                dir = SCNVector3(towardPlayer.x / n, 0, towardPlayer.z / n)
-                ghostPos.x += dir.x * speed * 0.9 * dt
-                ghostPos.z += dir.z * speed * 0.9 * dt
+        // PBBV: patrols the bridge between two platforms, bans on touch, hijacks speakers.
+        if ghost.kind == .pbbv {
+            ghostVisible = true
+            let dir = moveGhostTowardTarget(dt: dt, speed: 2.5)
+            setGhostSound(distance < 24 ? "pbbv" : nil, volume: 0.50)
+            if dxz < 1.75 && heightDiff < 2.3 && banTimer <= 0 {
+                banPlayer(by: "PBBV")
+            } else if ghostMessageCooldown <= 0 && distance < 16 {
+                message = "PBBV crosses the bridge — he hijacks the speakers!"
+                ghostMessageCooldown = 9.0
             }
-        } else if ghost.kind == .pbbv && staredAt && distance < 9 {
-            // Weeping-angel style: freezes while watched, slips sideways when unobserved
-            ghostPos.x += dir.x * speed * dt
-            ghostPos.z += dir.z * speed * dt
-        } else {
-            ghostPos.x += dir.x * speed * dt
-            ghostPos.z += dir.z * speed * dt
+            renderGhost(ghost, rig, time: time, direction: dir, bobAmp: 0.10)
+            return
         }
 
-        // Clamp inside arena
-        let limit = arenaHalf - 1.2
-        ghostPos.x = max(-limit, min(limit, ghostPos.x))
-        ghostPos.z = max(-limit, min(limit, ghostPos.z))
+        // RUN: chases the player relentlessly while playing Run Rabids.
+        if ghost.kind == .run {
+            ghostVisible = true
+            var dir = SCNVector3Zero
+            let aggro = dxz < 36.0 && heightDiff < 4.0
+            if aggro {
+                let d = vSub(playerFeet, ghostPos)
+                let n = vLenXZ(d)
+                if n > 0.05 {
+                    dir = SCNVector3(d.x / n, 0, d.z / n)
+                    ghostPos.x += dir.x * 4.8 * dt
+                    ghostPos.z += dir.z * 4.8 * dt
+                    let limit = arenaHalf - 1.2
+                    ghostPos.x = max(-limit, min(limit, ghostPos.x))
+                    ghostPos.z = max(-limit, min(limit, ghostPos.z))
+                }
+                setGhostSound("run", volume: 0.58)
+                if dxz < 1.45 && heightDiff < 2.2 && banTimer <= 0 {
+                    banPlayer(by: "RUN")
+                } else if ghostMessageCooldown <= 0 && dxz < 22 {
+                    message = "RUN is chasing you — Run Rabids gets louder!"
+                    ghostMessageCooldown = 7.0
+                }
+            } else {
+                dir = moveGhostTowardTarget(dt: dt, speed: 2.3)
+                setGhostSound(nil, volume: 0)
+            }
+            renderGhost(ghost, rig, time: time, direction: dir, bobAmp: 0.08)
+            return
+        }
 
-        let vanishThreshold: Float = ghost.kind == .pbbv ? 0.55 : 0.45
-        if ghostStareTime >= vanishThreshold {
-            ghostVisible = false
-            ghostReappear = ghost.kind == .pbbv ? 4.5 : 5.5
-            ghostStareTime = 0
-            rig.root.isHidden = true
-            if ghostMessageCooldown <= 0 {
-                message = ghost.kind == .pbbv ? "PBBV flickers out of sight..." : "Daisy09 fades into the leaves..."
+        // QUESTIONBOT: hovers in place and answers yes/no / scans for threats.
+        if ghost.kind == .questionbot {
+            ghostVisible = true
+            questionCooldown = max(0, questionCooldown - Double(dt))
+            if dxz < 10.0 && heightDiff < 4.0 {
+                if jumpPressed && questionCooldown <= 0 {
+                    SoundSynth.shared.play("bot", volume: 0.45, force: true)
+                    activeGhostAudio = ""
+                    message = "QUESTIONBOT: YES."
+                    questionCooldown = 1.4
+                    ghostMessageCooldown = 1.4
+                } else if gripHeld && questionCooldown <= 0 {
+                    SoundSynth.shared.play("bot", volume: 0.45, force: true)
+                    activeGhostAudio = ""
+                    message = "QUESTIONBOT: NO."
+                    questionCooldown = 1.4
+                    ghostMessageCooldown = 1.4
+                } else if ghostMessageCooldown <= 0 {
+                    let lines = [
+                        "QUESTIONBOT: I detect no incoming ghosts right now.",
+                        "QUESTIONBOT: Yes. Or maybe no. Ask with JUMP or GRIP.",
+                        "QUESTIONBOT: Threat scan running...",
+                        "QUESTIONBOT: Something is moving near the islands."
+                    ]
+                    message = lines[Int(time) % lines.count]
+                    ghostMessageCooldown = 7.0
+                }
+            } else {
+                setGhostSound(nil, volume: 0)
+            }
+            renderGhost(ghost, rig, time: time, direction: SCNVector3Zero, bobAmp: 0.06, facePlayer: true)
+            return
+        }
+
+        // 777: teleports around and switches its name to Alternate.
+        if ghost.kind == .seven77 {
+            ghostVisible = true
+            ghostTeleportTimer += Double(dt)
+            let cycle = 3.2
+            if ghostTeleportTimer >= cycle && !ghostWaypoints.isEmpty {
+                ghostTeleportTimer = 0
+                ghostIndex = (ghostIndex + 1) % ghostWaypoints.count
+                ghostPos = ghostWaypoints[ghostIndex]
+                ghostTarget = ghostPos
+            }
+            if dxz < 2.2 && heightDiff < 2.2 && ghostTeleportTimer > 0.5 {
+                ghostTeleportTimer = 0
+                ghostIndex = (ghostIndex + 1) % max(1, ghostWaypoints.count)
+                if !ghostWaypoints.isEmpty { ghostPos = ghostWaypoints[ghostIndex] }
+                ghostTarget = ghostPos
+            }
+            let wasAlt = ghostAltName
+            ghostAltName = (Int(time) / 2) % 2 == 0
+            if ghostAltName != wasAlt && ghostMessageCooldown <= 0 && distance < 22 {
+                message = ghostAltName ? "777 temporarily changes its name to Alternate..." : "Alternate changes back to 777..."
                 ghostMessageCooldown = 4.0
+            }
+            setGhostSound(distance < 20 ? "seven" : nil, volume: 0.45)
+            renderGhost(ghost, rig, time: time, direction: SCNVector3Zero, bobAmp: 0.12, facePlayer: true)
+            return
+        }
+
+        // UNREAL: glitch-teleports around the rim with no clear pattern.
+        if ghost.kind == .unreal {
+            ghostVisible = true
+            ghostTeleportTimer += Double(dt)
+            if ghostTeleportTimer >= 1.9 && !ghostWaypoints.isEmpty {
+                ghostTeleportTimer = 0
+                ghostIndex = Int.random(in: 0..<ghostWaypoints.count)
+                ghostPos = ghostWaypoints[ghostIndex]
+                ghostTarget = ghostPos
+            }
+            if dxz < 2.0 && heightDiff < 2.2 && ghostTeleportTimer > 0.4 {
+                ghostTeleportTimer = 1.9
+            }
+            setGhostSound(distance < 20 ? "unreal" : nil, volume: 0.42)
+            if ghostMessageCooldown <= 0 && distance < 15 {
+                message = "UNREAL flickers at the edge of your vision..."
+                ghostMessageCooldown = 8.0
+            }
+            renderGhost(ghost, rig, time: time, direction: SCNVector3Zero, bobAmp: 0.14, facePlayer: true)
+            return
+        }
+
+        // Remaining ghosts can vanish and reappear.
+        if !ghostVisible {
+            ghostReappear -= Double(dt)
+            setGhostSound(nil, volume: 0)
+            if ghostReappear <= 0 {
+                showGhostAtNextWaypoint()
             }
             return
         }
 
-        // Render: float, face movement/player, glow pulse
-        let bob: Float = 0.16 + sinf(Float(time) * 2.2) * 0.12
-        let targetY: Float = ghostPos.y + bob
-        rig.root.position = SCNVector3(ghostPos.x, targetY, ghostPos.z)
-        let face = ghost.kind == .pbbv ? dir : vSub(eyePos, SCNVector3(ghostPos.x, 0.9, ghostPos.z))
-        let fn = vLenXZ(face)
-        if fn > 0.01 {
-            let targetYaw = atan2f(-face.x / fn, -face.z / fn)
-            rig.root.eulerAngles = SCNVector3(0, targetYaw, 0)
-        }
-        rig.root.opacity = ghost.kind == .pbbv
-            ? CGFloat(0.86 + 0.12 * sinf(Float(time) * 7.5))
-            : CGFloat(0.82 + 0.10 * sinf(Float(time) * 3.0))
-        animateGorilla(rig, moving: fn > 0.01, time: time * 0.8, phase: ghost.kind == .pbbv ? 1.3 : 3.1)
-        if ghost.kind == .daisy09 && ghostMessageCooldown <= 0 && distance < 9 {
-            if !message.contains("Daisy09") {
-                message = "You hear a faint giggle from the treeline..."
+        var dir = SCNVector3Zero
+        switch ghost.kind {
+        case .daisy09:
+            dir = moveGhostTowardTarget(dt: dt, speed: 1.7)
+            setGhostSound(distance < 26 ? "daisy" : nil, volume: 0.46)
+            if dxz < 1.25 && heightDiff < 2.0 && !staredAt && banTimer <= 0 {
+                banPlayer(by: "Daisy09")
+                return
             }
-            ghostMessageCooldown = 6.0
-        }
-    }
-
-
-    func endMultiplayer() {
-        multiplayer?.onPacket = nil
-        multiplayer?.onPeerDisconnected = nil
-        multiplayer = nil
-        multiplayerActive = false
-        multiplayerHost = false
-        onlineCode = ""
-        clearGhost()
-        clearRemotePlayers()
-        resetRound()
-    }
-
-    private func enqueuePacket(_ packet: [String: Any]) {
-        lock.lock()
-        pendingPackets.append(packet)
-        lock.unlock()
-    }
-
-    private func removeRemotePlayer(id: String) {
-        lock.lock()
-        if let rp = remotePlayers.removeValue(forKey: id) {
-            rp.root.removeFromParentNode()
-        }
-        lock.unlock()
-    }
-
-    private func consumePackets(time: TimeInterval) {
-        lock.lock()
-        let packets = pendingPackets
-        pendingPackets.removeAll()
-        lock.unlock()
-        guard !packets.isEmpty else { return }
-        let myID = multiplayer?.myName ?? ""
-        for pkt in packets {
-            let type = (pkt["type"] as? String) ?? "state"
-            if type == "state" {
-                guard let id = pkt["id"] as? String, id != myID else { continue }
-                let name = (pkt["name"] as? String) ?? id
-                let x = (pkt["x"] as? NSNumber)?.floatValue ?? 0
-                let y = (pkt["y"] as? NSNumber)?.floatValue ?? 0
-                let z = (pkt["z"] as? NSNumber)?.floatValue ?? 0
-                let ry = (pkt["yaw"] as? NSNumber)?.floatValue ?? 0
-                let isIt = (pkt["isIt"] as? Bool) ?? ((pkt["isIt"] as? NSNumber)?.boolValue ?? false)
-                let target = SCNVector3(x, y, z)
-                if var rp = remotePlayers[id] {
-                    rp.targetPos = target
-                    rp.targetYaw = ry
-                    rp.isIt = isIt
-                    rp.lastSeen = time
-                    remotePlayers[id] = rp
-                } else {
-                    let rig = makeGorillaRig(color: UIColor(red: 0.42, green: 0.30, blue: 0.22, alpha: 1))
-                    rig.root.position = target
-                    remoteRoot.addChildNode(rig.root)
-                    remotePlayers[id] = RemotePlayer(id: id, name: name, root: rig.root, rig: rig,
-                                                     pos: target, targetPos: target, yaw: ry, targetYaw: ry,
-                                                     isIt: isIt, lastSeen: time)
-                }
-            } else if type == "leave" {
-                guard let id = pkt["id"] as? String, let rp = remotePlayers.removeValue(forKey: id) else { continue }
-                rp.root.removeFromParentNode()
-            } else if type == "tag" {
-                guard let targetID = pkt["target"] as? String else { continue }
-                let senderID = (pkt["id"] as? String) ?? ""
-                tagCooldown = 1.2
-                if targetID == myID {
-                    playerIsIt = true
-                    message = "You're IT! Tag someone."
-                    if var sender = remotePlayers[senderID] {
-                        sender.isIt = false
-                        remotePlayers[senderID] = sender
-                    }
-                } else if var target = remotePlayers[targetID] {
-                    target.isIt = true
-                    remotePlayers[targetID] = target
-                    if senderID == myID {
-                        playerIsIt = false
-                    }
-                }
+            if ghostMessageCooldown <= 0 && distance < 16 {
+                message = "Daisy09 is singing Daisy Bell..."
+                ghostMessageCooldown = 9.0
             }
-        }
-        for (_, rp) in remotePlayers {
-            rp.rig.itMarker.isHidden = !rp.isIt
-        }
-    }
-
-    private func sendLocalState() {
-        guard let mp = multiplayer, multiplayerActive else { return }
-        let packet: [String: Any] = [
-            "type": "state",
-            "id": mp.myName,
-            "name": mp.myName,
-            "x": playerPos.x,
-            "y": playerPos.y - eyeHeight,
-            "z": playerPos.z,
-            "yaw": yaw,
-            "isIt": playerIsIt
-        ]
-        mp.send(packet, reliable: false)
-    }
-
-    private func updateMultiplayerGame(dt: Float, time: TimeInterval) {
-        consumePackets(time: time)
-        let lerp = min(1.0, dt * 12.0)
-        for key in Array(remotePlayers.keys) {
-            guard var rp = remotePlayers[key] else { continue }
-            rp.pos.x += (rp.targetPos.x - rp.pos.x) * lerp
-            rp.pos.y += (rp.targetPos.y - rp.pos.y) * lerp
-            rp.pos.z += (rp.targetPos.z - rp.pos.z) * lerp
-            var dyaw = rp.targetYaw - rp.yaw
-            while dyaw > Float.pi { dyaw -= Float.pi * 2 }
-            while dyaw < -Float.pi { dyaw += Float.pi * 2 }
-            rp.yaw += dyaw * lerp
-            rp.root.position = rp.pos
-            rp.root.eulerAngles = SCNVector3(0, rp.yaw, 0)
-            let moving = vDistXZ(rp.pos, rp.targetPos) > 0.15
-            animateGorilla(rp.rig, moving: moving, time: time, phase: 0.7)
-            rp.rig.itMarker.isHidden = !rp.isIt
-            remotePlayers[key] = rp
+        case .happymonkey:
+            dir = moveGhostTowardTarget(dt: dt, speed: 1.5)
+            setGhostSound(distance < 22 ? "happy" : nil, volume: 0.36)
+            if ghostMessageCooldown <= 0 && distance < 16 {
+                message = "happymonkey watches from the ridge, humming Daisy09's tune..."
+                ghostMessageCooldown = 9.0
+            }
+        case .one:
+            dir = moveGhostTowardTarget(dt: dt, speed: 1.1)
+            setGhostSound(nil, volume: 0)
+            if distance < 14 && ghostMessageCooldown <= 0 {
+                let verdicts = ["1: This one is REAL.", "1: This ghost is FAKE.", "1: I can tell the difference."]
+                message = verdicts[Int(time) % verdicts.count]
+                ghostMessageCooldown = 4.0
+            }
+        case .bird:
+            // Hops between high perches and chirps.
+            ghostTeleportTimer += Double(dt)
+            if ghostTeleportTimer > 9.0 || (dxz < 4.5 && heightDiff < 4.0) {
+                ghostTeleportTimer = 0
+                hideGhost(seconds: 5.0, message: "Bird chirps and flutters out of sight...")
+                return
+            }
+            setGhostSound(distance < 30 ? "bird" : nil, volume: 0.40)
+            if ghostMessageCooldown <= 0 && distance < 18 {
+                message = "Bird chirps from the canopy..."
+                ghostMessageCooldown = 7.0
+            }
+        default:
+            break
         }
 
-        // Local tag against remote players
-        if tagCooldown <= 0 {
-            let playerFeet = SCNVector3(playerPos.x, playerPos.y - eyeHeight, playerPos.z)
-            if playerIsIt {
-                for (id, rp) in remotePlayers where !rp.isIt {
-                    if vDistXZ(playerFeet, rp.targetPos) < 1.55 {
-                        let packet: [String: Any] = ["type": "tag", "id": multiplayer?.myName ?? "", "target": id]
-                        multiplayer?.send(packet, reliable: true)
-                        playerIsIt = false
-                        tags += 1
-                        tagCooldown = 1.3
-                        message = "Tagged \(rp.name)! Run!"
-                        break
-                    }
+        // Shared shyness for Daisy09, happymonkey and 1.
+        if ghost.kind == .daisy09 || ghost.kind == .happymonkey || ghost.kind == .one {
+            let vanishStare = staredAt || tooClose
+            if vanishStare {
+                ghostStareTime += dt
+            } else {
+                ghostStareTime = max(0, ghostStareTime - dt * 0.7)
+            }
+            let threshold: Float = ghost.kind == .daisy09 ? 0.55 : 0.65
+            if ghostStareTime >= threshold {
+                switch ghost.kind {
+                case .daisy09: hideGhost(seconds: 5.0, message: "Daisy09 fades into the leaves, still humming...")
+                case .happymonkey: hideGhost(seconds: 5.5, message: "happymonkey slips behind the ridge...")
+                default: hideGhost(seconds: 4.5, message: "1 vanishes before the verdict is clear...")
                 }
+                return
             }
         }
 
-        sendAccumulator += Double(dt)
-        if sendAccumulator >= 0.05 {
-            sendAccumulator = 0
-            sendLocalState()
-        }
+        let facePlayer: Bool = ghost.kind == .daisy09 || ghost.kind == .happymonkey || ghost.kind == .one
+        renderGhost(ghost, rig, time: time, direction: dir, bobAmp: 0.12, facePlayer: facePlayer)
     }
 
     // MARK: - Input
@@ -2523,9 +2773,9 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
         let dt: Float = Float(min(max(rawDt, 0.0), 0.05))
         let lookDX = input.lookDX
         let lookDY = input.lookDY
-        let move = input.move
-        let jump = input.jump
-        let grip = input.grip
+        var move = input.move
+        var jump = input.jump
+        var grip = input.grip
         input.lookDX = 0
         input.lookDY = 0
         input.jump = false
@@ -2533,6 +2783,21 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
         lock.unlock()
 
         guard isRunning else { return }
+
+        // Ghost ban state: freeze controls, count down, then return to spawn.
+        if banTimer > 0 {
+            banTimer -= dt
+            move = .zero
+            jump = false
+            grip = false
+            if banTimer <= 0 {
+                banTimer = 0
+                message = "You're back in the room."
+                activeGhostAudio = ""
+            }
+        }
+        let jumpPressed = jump && banTimer <= 0
+        let gripHeld = grip && banTimer <= 0
 
         // Camera look with smooth sensitivity
         yaw -= Float(lookDX) * 0.0060
@@ -2706,7 +2971,7 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
             resolveTag()
         }
         if activeGhost != nil {
-            updateGhost(dt: dt, time: time, lookDir: lookDir)
+            updateGhost(dt: dt, time: time, lookDir: lookDir, jumpPressed: jumpPressed, gripHeld: gripHeld)
         }
         applyCamera()
         animateHands(dt: dt, moving: speedNow > 0.6 || gripping, gripping: gripping, time: time)
@@ -2932,7 +3197,10 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
             message: message,
             gripping: gripping,
             grounded: grounded,
-            gameOver: gameOver
+            gameOver: gameOver,
+            banned: banTimer > 0,
+            banTimeLeft: Int(ceil(banTimer)),
+            banBy: banSource
         )
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }

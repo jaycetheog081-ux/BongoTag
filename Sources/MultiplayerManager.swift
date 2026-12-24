@@ -40,7 +40,7 @@ final class MultiplayerManager: NSObject, ObservableObject {
 
     static func sanitize(_ raw: String) -> String {
         let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
-        return String(raw.uppercased().filter { allowed.contains($0) }.prefix(8))
+        return String(raw.uppercased().filter { allowed.contains($0) }.prefix(12))
     }
 
     private func setStatus(_ text: String) {
@@ -79,8 +79,8 @@ final class MultiplayerManager: NSObject, ObservableObject {
     func host(code rawCode: String) {
         resetEngine()
         let c = Self.sanitize(rawCode)
-        guard c.count >= 4 else {
-            setStatus("Room code must be at least 4 letters/numbers")
+        guard c.count >= 3 else {
+            setStatus("Host code must be at least 3 letters/numbers")
             return
         }
         pendingCode = c
@@ -102,8 +102,8 @@ final class MultiplayerManager: NSObject, ObservableObject {
 
     func join(code rawCode: String) {
         let c = Self.sanitize(rawCode)
-        guard c.count >= 4 else {
-            setStatus("Enter a 4–8 character room code")
+        guard c.count >= 1 else {
+            setStatus("Enter a room code")
             return
         }
         resetEngine()

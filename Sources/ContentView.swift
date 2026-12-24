@@ -357,7 +357,7 @@ struct ContentView: View {
                         .foregroundStyle(Color(red: 1.0, green: 0.80, blue: 0.88))
                         .multilineTextAlignment(.center)
                 } else {
-                    Text("You can enter any 4–8 character code, even if nobody is hosting yet. The room stays open while it searches for a host.")
+                    Text("You can enter any 1–12 character code, even if nobody is hosting yet. The room stays open while it searches for a host.")
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                         .foregroundStyle(.white.opacity(0.65))
                         .multilineTextAlignment(.center)
@@ -374,7 +374,7 @@ struct ContentView: View {
                         .background(Color(red: 1.0, green: 0.86, blue: 0.22), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .disabled(MultiplayerManager.sanitize(joinCode).count < 4)
+                .disabled(MultiplayerManager.sanitize(joinCode).count < 1)
             }
             .padding(18)
             .frame(maxWidth: 480)
@@ -466,6 +466,9 @@ struct GameScreen: View {
                 }
                 .ignoresSafeArea(edges: .bottom)
 
+                if controller.hud.banned {
+                    banOverlay
+                }
                 if controller.hud.gameOver {
                     roundOverCard
                 }
@@ -574,6 +577,28 @@ struct GameScreen: View {
                     .foregroundStyle(.white.opacity(0.75))
             }
         }
+    }
+
+    private var banOverlay: some View {
+        ZStack {
+            Color.red.opacity(0.22).ignoresSafeArea()
+            VStack(spacing: 10) {
+                Text("BANNED")
+                    .font(.system(size: 44, weight: .black, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .shadow(color: .red, radius: 12)
+                Text("by \(controller.hud.banBy)")
+                    .font(.system(size: 18, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(Color(red: 1.0, green: 0.82, blue: 0.84))
+                Text("Returning in \(controller.hud.banTimeLeft)s")
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .padding(28)
+            .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(.red.opacity(0.7), lineWidth: 2))
+        }
+        .allowsHitTesting(false)
     }
 
     private var roundOverCard: some View {
