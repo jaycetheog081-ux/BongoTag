@@ -15,7 +15,12 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          curl -sL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          PREFIX="$RUNNER_TEMP/xg" bash "$RUNNER_TEMP/xcodegen/install.sh" "$RUNNER_TEMP/xg"
+          echo "$RUNNER_TEMP/xg/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xg/bin/xcodegen" version
 
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
