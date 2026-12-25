@@ -2080,6 +2080,18 @@ final class GameController: NSObject, ObservableObject, SCNSceneRendererDelegate
         }
     }
 
+    func endMultiplayer() {
+        multiplayer?.onPacket = nil
+        multiplayer?.onPeerDisconnected = nil
+        multiplayer = nil
+        multiplayerActive = false
+        multiplayerHost = false
+        onlineCode = ""
+        clearGhost()
+        clearRemotePlayers()
+        resetRound()
+    }
+
     // MARK: - Ghost encounters
 
     private func clearGhost() {
